@@ -68,7 +68,7 @@ import ssl
 import tempfile
 
 BYTE_HARDENING_PATCHSET = "v9.1-auditoria-2026-11"
-BYTE_VERSION = "13.76"
+BYTE_VERSION = "13.77"
 
 
 def _note_failure(where: str, err: BaseException) -> None:
@@ -5836,8 +5836,9 @@ class RealEmailConnector:
         password, _ = self._resolve_password()
         if not (self.email_address and password):
             raise PermissionError(
-                "Configure seu endereço e a App Password antes de enviar (campo da aba de e-mail, "
-                f"Colab Secrets '{self.secret_names()[0]}' ou variável de ambiente)."
+                "Não há uma conta de e-mail configurada para eu enviar daqui. Se você usa o Outlook, peça no Bit do PC "
+                "\"abra esse e-mail no Outlook\" e envie de lá. Para eu enviar direto, cadastre a conta em /email "
+                f"(ou o segredo '{self.secret_names()[0]}')."
             )
         msg = EmailMessage()
         msg["From"] = self.email_address

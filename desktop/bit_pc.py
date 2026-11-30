@@ -32,7 +32,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 APP_NAME = "Bit no PC"
-VERSION = "1.20"
+VERSION = "1.21"
 IS_WINDOWS = sys.platform.startswith("win")
 BLOCKED_WORDS = ("senha", "password", "1password", "bitwarden", "keepass", "lastpass", "inprivate", "incognito",
                  "anônima", "anonima", "private browsing", "navegação privada", "internet banking", "banco do brasil",
@@ -3140,6 +3140,9 @@ class App:
         win.lift()
         win.focus_force()
         self.result_windows.append(win)
+        if res.get("tipo") == "email" and res.get("abrir_outlook") and not self.test_mode:
+            win.after(400, outlook if html else mail)            # v1.21: "abra esse e-mail no Outlook"
+        self.last_result_actions = {"outlook": outlook if html else mail, "win": win}
 
     def template_images_window(self, parent: Any, res: Dict[str, Any], entries: Dict[str, Any], text: Any, status: Any,
                                state: Dict[str, Any], save: Callable[[], None]) -> None:

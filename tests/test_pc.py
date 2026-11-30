@@ -383,3 +383,33 @@ def test_pc_sends_the_windows_location(bit, monkeypatch):
     assert svc.local.where("")["fonte"] == "sua localização atual"
     assert call(svc, "POST", "local", token, {"lat": "x"})[0] == 400
     assert call(svc, "POST", "local", "", {"lat": 1, "lon": 1})[0] in (401, 403)
+
+
+def test_email_written_in_the_chat_goes_to_the_outlook_window(bit, monkeypatch):
+    """v13.77: o e-mail que a conversa escreveu (cartão de envio pelo servidor) vira, no PC, a janela com "Abrir no
+    Outlook"; e "abra esse e-mail no Outlook" reabre o último e já manda para o Outlook."""
+    svc, calls = bit
+    token = pair(svc)
+    bridge = svc.app_bridge
+    rejected = []
+    monkeypatch.setattr(svc, "reject_pending_action", lambda action_id: rejected.append(action_id) or {"discarded": True})
+
+    def fake_run(text, callback=""):
+        bridge._pending_cards["a1"] = {"to": "ana@cliente-exemplo.com, bruno@cliente-exemplo.com", "subject": "Continuidade LiceSpot",
+                                       "body": "Olá Ana e Bruno,\n\nGostaria de retomar nosso contato."}
+        return [{"text": "✉️ E-mail preparado — NÃO enviado", "buttons": [{"label": "✅ Aprovar e enviar", "data": "ok:a1"}]}]
+    monkeypatch.setattr(bridge, "run", fake_run)
+    monkeypatch.setattr(svc.pc_hub, "intent", lambda text: "conversa")
+    status, res = call(svc, "POST", "conversa", token, {"texto": "ana@cliente-exemplo.com e bruno@cliente-exemplo.com"})
+    prep = res["preparado"]
+    assert status == 200 and prep["tipo"] == "email" and prep["para"] == "ana@cliente-exemplo.com, bruno@cliente-exemplo.com"
+    assert rejected == ["a1"] and "a1" not in bridge._pending_cards           # nada de "Aprovar e enviar" pelo servidor
+    assert "Use este e-mail exatamente como está" in calls[-1]["text"]
+    status, res = call(svc, "POST", "conversa", token, {"texto": "Abra esse mesmo e-mail no outlook"})
+    again = res["preparado"]
+    assert again["abrir_outlook"] and again["para"] == prep["para"] and again["assunto"] == prep["assunto"]
+    assert again["corpo"] == prep["corpo"] and "Abrindo no Outlook" in res["mensagens"][0]["text"]
+    hub = svc.pc_hub
+    assert hub.outlook_request("joga no outlook pra mim") and hub.outlook_request("manda esse e-mail pro Outlook")
+    assert not hub.outlook_request("como configuro o outlook novo?")
+    assert pc.EMAIL_ADDR_RE.search("ana.souza@cliente-exemplo.com e bruno.lima@cliente-exemplo.com")

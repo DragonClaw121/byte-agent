@@ -174,5 +174,13 @@
   "itens": [
    "Bit no PC 1.20: o modo recorte pausa (Espaço) — a tela fica livre para rolar e trocar de página, um painel no topo segura os recortes, e Ctrl+Alt+R recorta mais; Enter ou \"Concluir\" termina"
   ]
+ },
+ {
+  "versao": "13.77",
+  "itens": [
+   "Bit no PC 1.21: o e-mail escrito na conversa abre na janela com \"Abrir no Outlook\" (no seu modelo), em vez do envio pelo servidor",
+   "\"Abra esse e-mail no Outlook\" reabre o último e-mail e já manda para o Outlook",
+   "Responder só com os endereços (\"fulano@empresa.com e ciclano@...\") continua o e-mail que está sendo preparado"
+  ]
  }
 ]

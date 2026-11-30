@@ -172,6 +172,11 @@ pronto sai igual ao modelo.
   - **Onde ver o que foi feito:** a janela do e-mail diz quantas imagens mantiveram a transparência e quantas tiveram o
     fundo removido. O detalhe, sem as imagens, fica em `%APPDATA%\BitPC\imagens.log`.
 
+- **E-mail pedido na conversa (v13.77):** todo e-mail que o Bit escreve na conversa do PC abre na janela de sempre,
+  no seu modelo e com **Abrir no Outlook**. Isso vale também quando ele pede o contato e você responde só com os
+  endereços. Antes, esse e-mail virava um cartão "Aprovar e enviar" pelo servidor, que não tem a sua conta, e o envio
+  falhava. Para reabrir o último e-mail, escreva "abra esse e-mail no Outlook" (ou "joga no Outlook"). A janela volta e
+  o Bit já cola no Outlook. O envio continua sendo seu, pelo Outlook.
 - **Imagens do modelo (v1.18):** em **Modelos**, escolha um modelo com formato (◆) e clique em **Imagens do modelo** (abaixo da lista).
   - **O que aparece:** cada imagem, desenhada sobre um fundo escuro. Assim, um "quadro branco" de uma imagem que perdeu
     a transparência fica visível.

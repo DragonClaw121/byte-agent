@@ -76,6 +76,7 @@ class VisionError(RuntimeError):
 
 
 MAX_SHOTS = 6                    # v13.75: recortes da tela numa mensagem só
+EMAIL_ADDR_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 
 def images_of(image_url: Any) -> List[str]:
@@ -328,7 +329,8 @@ class PcHub:
             return "pesquisa_cliente"
         last = getattr(self, "last_email", None)
         recent_email = bool(last and time.time() - last["t"] < self.ADJUST_WINDOW_S)
-        if not low or len(low) > 1500 or not (self.MAYBE_WORK.search(low) or (recent_email and len(low) < 400)):
+        if not low or len(low) > 1500 or not (self.MAYBE_WORK.search(low) or EMAIL_ADDR_RE.search(text)
+                                              or (recent_email and len(low) < 400)):
             return "conversa"
         try:
             window = self.service.context_manager.get_window_list()[-6:]
@@ -339,7 +341,8 @@ class PcHub:
         try:
             raw = vision(self.service,
                          "Classifique o pedido do usuário a um assistente de trabalho. Responda SÓ JSON {\"intencao\": \"...\"} "
-                         "com um destes valores: email_novo (quer que você ESCREVA um e-mail/mensagem novo para alguém), "
+                         "com um destes valores: email_novo (quer que você ESCREVA um e-mail/mensagem novo para alguém; "
+                         "inclui responder com os destinatários ou o nome do contato que você pediu para um e-mail), "
                          "ajuste_email (quer MUDAR o e-mail que você acabou de escrever), pesquisa_cliente (quer pesquisar "
                          "ou montar plano de conta de uma empresa/cliente), conversa (qualquer outra coisa: perguntas, "
                          "ler/listar e-mails recebidos, tarefas, agenda, opinião).",
@@ -368,9 +371,48 @@ class PcHub:
             return res
         return None
 
+    OUTLOOK_ASK = re.compile(r"\b(abr\w*|abra|mand\w*|jog\w*|coloc\w*|pass\w*|envi\w*|lev\w*|transfer\w*|cola\w*|"
+                             r"bot\w*|joga|copi\w*|mostr\w*)\b.{0,60}\boutlook\b|\boutlook\b.{0,40}\b(abr\w*|abra)\b")
+    REOPEN_WINDOW_S = 12 * 3600
+
+    def outlook_request(self, text: str) -> bool:
+        from .modelos_email import fold
+        low = fold(text).strip()
+        return len(low) < 300 and bool(self.OUTLOOK_ASK.search(low))
+
+    def reopen_email(self) -> Optional[Dict[str, Any]]:
+        """v13.77: "abra esse e-mail no Outlook": o último e-mail preparado volta para a janela e já vai para o Outlook."""
+        last = getattr(self, "last_email", None)
+        if not last or time.time() - last["t"] > self.REOPEN_WINDOW_S or not last.get("corpo"):
+            return None
+        out = {"tipo": "email", "titulo": last.get("titulo") or "E-mail", "para": last.get("para", ""),
+               "assunto": last.get("assunto", ""), "corpo": last.get("corpo", ""), "modelo": last.get("modelo", ""),
+               "modelo_n": last.get("modelo_n"), "arquivos": [], "abrir_outlook": True}
+        if last.get("corpo_html"):
+            out["corpo_html"], out["formato"] = last["corpo_html"], last.get("formato", "")
+        out["mensagem"] = "✉️ Abrindo no Outlook o e-mail \"" + str(out["assunto"] or "sem assunto") + "\"."
+        return out
+
+    def from_draft(self, draft: Dict[str, Any], ask: str) -> Dict[str, Any]:
+        """v13.77: o e-mail que a conversa escreveu (o "✉️ E-mail preparado — NÃO enviado", para envio pelo servidor)
+        vira, no PC, a janela de sempre: no seu modelo e com "Abrir no Outlook". O envio é seu, pelo Outlook."""
+        previous = {"assunto": str(draft.get("subject") or ""), "corpo": str(draft.get("body") or ""),
+                    "modelo_n": (getattr(self, "last_email", None) or {}).get("modelo_n")}
+        out = self.prepare("", "email", "Use este e-mail exatamente como está (mesmos destinatários, assunto e texto); "
+                                        "só coloque no meu modelo, se houver um que combine. Pedido original: " + ask[:300],
+                           previous=previous)
+        to = str(draft.get("to") or "").strip()
+        if to:
+            out["para"] = to
+            if getattr(self, "last_email", None):
+                self.last_email["para"] = to
+        return out
+
     def remember_email(self, ask: str, out: Dict[str, Any], adjusted: bool = False) -> str:
         self.last_email = {"t": time.time(), "assunto": out.get("assunto", ""), "corpo": out.get("corpo", ""),
-                           "modelo_n": out.get("modelo_n")}
+                           "modelo_n": out.get("modelo_n"), "para": out.get("para", ""), "modelo": out.get("modelo", ""),
+                           "corpo_html": out.get("corpo_html", ""), "formato": out.get("formato", ""),
+                           "titulo": out.get("titulo", "")}
         book = getattr(self.service, "client_book", None)       # v13.60: o e-mail entra no histórico da ficha
         if book is not None:
             card = book.find(" ".join([ask, str(out.get("para") or ""), str(out.get("assunto") or ""),
@@ -777,6 +819,11 @@ def _route(service: Any, h: Any, method: str, sub: str, pair_body: Optional[Dict
                     return
                 h._send_json(200, {"mensagens": [{"text": hub.look(text, image), "buttons": []}]})
                 return
+            if text and hub.outlook_request(text):              # v13.77: "abra esse e-mail no Outlook"
+                again = hub.reopen_email()
+                if again is not None:
+                    h._send_json(200, {"mensagens": [{"text": again["mensagem"], "buttons": []}], "preparado": again})
+                    return
             email = hub.chat_email(text)                          # v13.54: e-mail pedido na conversa = Preparar e-mail
             if email is not None:
                 h._send_json(200, {"mensagens": [{"text": email.get("mensagem") or "E-mail pronto.", "buttons": []}],
@@ -786,7 +833,28 @@ def _route(service: Any, h: Any, method: str, sub: str, pair_body: Optional[Dict
             if bridge is None:
                 h._send_json(503, {"error": "Conversa indisponível neste agente."})
                 return
-            h._send_json(200, {"mensagens": bridge.run(text, str(body.get("botao") or "")[:80])})
+            cards = getattr(bridge, "_pending_cards", None)
+            before = set(cards or {})
+            msgs = bridge.run(text, str(body.get("botao") or "")[:80])
+            drafts = [(k, v) for k, v in (cards or {}).items() if k not in before and "to" in v and v.get("body")]
+            if drafts and not body.get("botao"):                  # v13.77: no PC, o e-mail escrito vai para o Outlook
+                action_id, draft = drafts[-1]
+                try:
+                    email = hub.from_draft(draft, text)
+                except Exception as err:
+                    from .falhas import note
+                    note("Bit no PC: e-mail da conversa para o Outlook", err)
+                    email = None
+                if email is not None:
+                    try:
+                        service.reject_pending_action(action_id)   # o envio é pelo Outlook, não pelo servidor
+                    except Exception:
+                        pass
+                    cards.pop(action_id, None)
+                    email["mensagem"] = email.get("mensagem") or "E-mail pronto."
+                    h._send_json(200, {"mensagens": [{"text": email["mensagem"], "buttons": []}], "preparado": email})
+                    return
+            h._send_json(200, {"mensagens": msgs})
         elif sub == "ao-vivo" and method == "POST":
             body = read_body(h)
             image = clean_image((body or {}).get("tela"))
