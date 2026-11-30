@@ -168,5 +168,11 @@
    "Bit no PC 1.19: recorte várias partes da tela (Ctrl+Alt+R) e mande todas numa mensagem só — dá para trocar de página e juntar mais antes de enviar",
    "Pesquisa de cliente com LinkedIn: página da empresa, pessoas-chave com link do perfil (pelo buscador) e um convite de conexão sugerido"
   ]
+ },
+ {
+  "versao": "13.76",
+  "itens": [
+   "Bit no PC 1.20: o modo recorte pausa (Espaço) — a tela fica livre para rolar e trocar de página, um painel no topo segura os recortes, e Ctrl+Alt+R recorta mais; Enter ou \"Concluir\" termina"
+  ]
  }
 ]

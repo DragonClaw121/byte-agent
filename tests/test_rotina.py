@@ -121,7 +121,9 @@ def test_rain_before_leaving_and_time_to_leave(svc):
     assert late == [] or late[0].startswith("🚗 Já devia ter saído")             # o mesmo compromisso não repete o aviso
 
 
-def test_repeated_reminders_become_a_weekly_suggestion(svc):
+def test_repeated_reminders_become_a_weekly_suggestion(svc, monkeypatch):
+    import time as time_mod
+    monkeypatch.setattr(time_mod, "time", lambda: svc.test_clock["t"])          # o "agora" do lembrete = o do teste
     db = svc.db
     with db.connection() as conn:
         for w in (3, 2, 1):

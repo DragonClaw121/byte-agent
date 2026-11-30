@@ -49,20 +49,24 @@ acesso fica guardado cifrado com a sua conta do Windows (DPAPI).
 | **✂ Recortar partes da tela (v1.19)** | Várias partes da tela numa mensagem só. Veja abaixo. |
 | **Atalhos** | **Ctrl+Alt+B** abre o Bit. **Ctrl+Alt+L** liga ou desliga a ajuda ao vivo. **Ctrl+Alt+R** recorta partes da tela. Funcionam com o app minimizado. |
 
-### Recortar partes da tela (v1.19)
-Para mostrar ao Bit só o que importa, vindo de várias telas, numa mensagem só. Antes era uma captura por mensagem, e
-as respostas se misturavam.
-1. **Abra o recorte:** aperte **Ctrl+Alt+R** ou clique em **✂ Recortar partes da tela**. A tela "congela", escurecida.
-2. **Recorte:** arraste sobre cada parte que interessa. Cada recorte fica aceso e numerado.
-   - **Backspace** (ou o botão direito do mouse) desfaz o último recorte.
-   - **Enter** conclui.
-   - **Esc** cancela.
-3. **Junte mais, se quiser:** os recortes esperam na bandeja ("✂ 3 recorte(s): vão junto na próxima mensagem"). Dá
-   para trocar de página (outra aba do ERP, o LinkedIn do cliente) e recortar mais. O limite é de 6 por mensagem.
-4. **Peça:** escreva o pedido e envie. Exemplos: "pesquise esse cliente", "resuma", "monte um e-mail com isso".
+### Recortar partes da tela (v1.19; pausa na v1.20)
+Para mostrar ao Bit só o que importa, vindo de várias telas, numa mensagem só.
+1. **Abra o modo recorte:** aperte **Ctrl+Alt+R** ou clique em **✂ Recortar partes da tela**. A tela "congela",
+   escurecida.
+2. **Recorte:** arraste sobre cada parte que interessa. Cada recorte fica aceso e numerado. **Backspace** (ou o botão
+   direito do mouse) desfaz o último.
+3. **Pause para mexer na tela (v1.20):** aperte **Espaço** (ou **Esc**, ou clique em **⏸ Pausar**).
+   - A tela volta ao normal: role a página, troque de aba, abra o LinkedIn ou outra tela do ERP.
+   - Um painelzinho fica no topo ("✂ 2 recorte(s) · pausado") segurando os recortes. Dá para arrastá-lo pela alça ⋮.
+   - Para recortar de novo, clique em **✂ Recortar** no painel ou aperte **Ctrl+Alt+R**.
+   - Repita quantas vezes quiser, até 6 recortes no total.
+4. **Conclua:** aperte **Enter** na tela congelada ou clique em **✔ Concluir** no painel. **✕ Cancelar** descarta os
+   recortes do modo recorte.
+5. **Peça:** os recortes vão para a bandeja ("✂ 3 recorte(s): vão junto na próxima mensagem"). Escreva o pedido e
+   envie, por exemplo: "pesquise esse cliente", "resuma" ou "monte um e-mail com isso".
    - Todos os recortes vão juntos, na ordem em que foram feitos, e o Bit junta as informações deles.
    - Os botões **Preparar** e **⌕ Cliente** também usam os recortes.
-   - **Limpar** descarta os recortes.
+   - **Limpar** descarta os recortes da bandeja.
 
 Os recortes só existem no pedido: nada é gravado em disco no PC nem no servidor. Cada recorte conta como uma captura
 no limite diário (`BYTE_PC_QUADROS_DIA`).

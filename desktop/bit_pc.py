@@ -32,7 +32,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 APP_NAME = "Bit no PC"
-VERSION = "1.19"
+VERSION = "1.20"
 IS_WINDOWS = sys.platform.startswith("win")
 BLOCKED_WORDS = ("senha", "password", "1password", "bitwarden", "keepass", "lastpass", "inprivate", "incognito",
                  "anônima", "anonima", "private browsing", "navegação privada", "internet banking", "banco do brasil",
@@ -2079,6 +2079,7 @@ class App:
         self.shots: List[Any] = []                            # v1.19: recortes que vão juntos na próxima mensagem
         self.shots_label = None
         self.snip_win = None
+        self.snip_session: Optional[Dict[str, Any]] = None       # v1.20: modo recorte (com pausa)
         self.my_pid = os.getpid()
         self.root = tk.Tk()
         self.root.title(APP_NAME)
@@ -2436,21 +2437,103 @@ class App:
         return shots
 
     def snip(self) -> None:
-        """Tela "congelada" em tela cheia: arraste para recortar quantas partes quiser (até 6 no total). Enter conclui,
-        Backspace desfaz o último, Esc cancela. Os recortes esperam na bandeja: dá para trocar de página e recortar mais
-        antes de enviar."""
+        """v1.20: MODO RECORTE com pausa. A tela "congela" e você arrasta para recortar; Espaço (ou Esc) PAUSA: a tela
+        volta ao normal para rolar, trocar de aba ou abrir outra página, e um painelzinho no topo segura os recortes.
+        Ctrl+Alt+R (ou "✂ Recortar" no painel) congela de novo e junta mais. Enter ou "✔ Concluir" termina: os
+        recortes vão para a bandeja e seguem juntos na próxima mensagem (até 6)."""
         if self.api is None or (self.snip_win is not None and alive(self.snip_win)):
             return
-        if len(self.shots) >= MAX_SHOTS:
-            self.notice(f"Já há {MAX_SHOTS} recortes esperando: envie a mensagem ou limpe antes.")
+        session = self.snip_session
+        if session is None:
+            session = self.snip_session = {"cuts": [], "panel": None, "label": None}
+        if len(self.shots) + len(session["cuts"]) >= MAX_SHOTS:
+            self.notice(f"Já há {MAX_SHOTS} recortes: conclua e envie a mensagem antes de recortar mais.")
+            self.show_snip_panel()
             return
         try:
             area = virtual_screen() if IS_WINDOWS else None
-            img, used = self.hidden_capture(area)
+            img, used = self.hidden_capture(area)                   # o painel do recorte também some da foto
         except Exception as err:
             self.error(f"Não consegui capturar a tela: {err}")
             return
         self.open_snipper(img, used)
+
+    def snip_room(self) -> int:
+        taken = len(self.shots) + len((self.snip_session or {}).get("cuts") or [])
+        return max(0, MAX_SHOTS - taken)
+
+    def show_snip_panel(self) -> None:
+        """O painel do modo recorte PAUSADO: fica por cima, pequeno, e deixa a tela livre para usar."""
+        tk = self.tk
+        session = self.snip_session
+        if session is None:
+            return
+        n = len(session["cuts"])
+        text = tk_safe(f"✂ {n} recorte(s) · pausado: use a tela à vontade")
+        if session["panel"] is not None and alive(session["panel"]):
+            session["label"].configure(text=text)
+            session["panel"].deiconify()
+            session["panel"].lift()
+            return
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg=self.PRI)
+        inner = tk.Frame(win, bg=self.CARD)
+        inner.pack(padx=2, pady=2)
+        grip = tk.Label(inner, text="⋮", bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 12), cursor="fleur")
+        grip.pack(side="left", padx=(self.px(6), self.px(2)))
+        label = tk.Label(inner, text=text, bg=self.CARD, fg=self.INK, font=("Segoe UI", 10), cursor="fleur")
+        label.pack(side="left", padx=self.px(6), pady=self.px(6))
+        for caption, cmd, primary in (("✂ Recortar (Ctrl+Alt+R)", self.snip, True), ("✔ Concluir", self.finish_snip, False),
+                                      ("✕ Cancelar", self.cancel_snip, False)):
+            tk.Button(inner, text=tk_safe(caption), command=cmd, relief="flat", cursor="hand2", padx=self.px(8),
+                      pady=self.px(3), bg=self.PRI if primary else self.HOVER, fg="#0d1020" if primary else self.INK,
+                      activebackground=self.PRI, font=("Segoe UI", 9), borderwidth=0).pack(side="left", padx=(0, self.px(6)))
+        drag: Dict[str, int] = {}
+
+        def start(e: Any) -> None:
+            drag.update(x=e.x_root - win.winfo_x(), y=e.y_root - win.winfo_y())
+
+        def move(e: Any) -> None:
+            if drag:
+                win.geometry(f"+{e.x_root - drag['x']}+{e.y_root - drag['y']}")
+        for w in (grip, label):
+            w.bind("<ButtonPress-1>", start)
+            w.bind("<B1-Motion>", move)
+        win.update_idletasks()
+        sw = win.winfo_screenwidth()
+        win.geometry(f"+{max(0, (sw - win.winfo_reqwidth()) // 2)}+{self.px(8)}")
+        session["panel"], session["label"] = win, label
+        self.extra_windows = [x for x in getattr(self, "extra_windows", []) if alive(x)] + [win]
+        self.root.after(200, self.later, exclude_from_capture, win)
+
+    def close_snip_panel(self) -> None:
+        session, self.snip_session = self.snip_session, None
+        if session and session.get("panel") is not None and alive(session["panel"]):
+            session["panel"].destroy()
+
+    def cancel_snip(self) -> None:
+        if self.snip_win is not None and alive(self.snip_win):
+            self.snip_win.destroy()
+        self.snip_win = None
+        self.close_snip_panel()
+
+    def finish_snip(self) -> None:
+        cuts = list((self.snip_session or {}).get("cuts") or [])
+        self.close_snip_panel()
+        if not cuts:
+            return
+        self.shots = (self.shots + cuts)[:MAX_SHOTS]
+        self.update_shots()
+        msg = (f"✂ {len(self.shots)} recorte(s) prontos. Escreva o pedido (ex.: \"pesquise esse cliente\") e envie.")
+        if self.bar is not None:
+            self.bar.deiconify()
+            self.bar_open_ask(True)
+            self.show_bubble([{"text": msg}])
+        else:
+            self.add_message(msg, "aviso")
+            self.bring_up()
 
     def open_snipper(self, img: Any, used: Dict[str, int]) -> None:
         tk = self.tk
@@ -2459,6 +2542,11 @@ class App:
             from PIL import ImageTk
         except ImportError:
             ImageTk = None                                      # type: ignore[assignment]
+        if self.snip_session is None:
+            self.snip_session = {"cuts": [], "panel": None, "label": None}
+        session = self.snip_session
+        if session.get("panel") is not None and alive(session["panel"]):
+            session["panel"].withdraw()
         win = tk.Toplevel(self.root)
         win.overrideredirect(True)
         win.attributes("-topmost", True)
@@ -2475,17 +2563,27 @@ class App:
         dim = ImageEnhance.Brightness(img.convert("RGB")).enhance(0.55)
         state: Dict[str, Any] = {"rects": [], "items": [], "photos": [photo(dim)], "start": None, "box": None}
         canvas.create_image(0, 0, image=state["photos"][0], anchor="nw")
-        room = MAX_SHOTS - len(self.shots)
-        tip = canvas.create_text(img.width // 2, 28, fill="white", font=("Segoe UI", 13, "bold"), text=tk_safe(
-            f"Arraste para recortar (até {room}) · Enter: concluir · Backspace: desfazer · Esc: cancelar"))
+        room = self.snip_room()
+        before = len(session["cuts"])
+        tip = canvas.create_text(img.width // 2, 26, fill="white", font=("Segoe UI", 13, "bold"), text="")
+        # botões no topo da tela congelada (também funcionam pelo teclado)
+        bar_y = 58
+        buttons = []
+
+        def tip_text() -> str:
+            total = before + len(state["rects"])
+            return (f"{total} recorte(s) · arraste para recortar (cabem mais {room - len(state['rects'])}) · "
+                    "Espaço: pausar e usar a tela · Enter: concluir · Backspace: desfazer")
 
         def redraw_tip() -> None:
-            left = room - len(state["rects"])
-            canvas.itemconfigure(tip, text=tk_safe(
-                f"{len(state['rects'])} recorte(s) · ainda cabem {left} · Enter: concluir · Backspace: desfazer · Esc: cancelar"))
+            canvas.itemconfigure(tip, text=tk_safe(tip_text()))
             canvas.tag_raise(tip)
+            for it in buttons:
+                canvas.tag_raise(it)
 
         def press(e: Any) -> None:
+            if e.y < bar_y + 18 and abs(e.x - img.width // 2) < 260:   # clique na barra de botões não recorta
+                return
             state["start"] = (e.x, e.y)
             state["box"] = canvas.create_rectangle(e.x, e.y, e.x, e.y, outline="#7ddc9a", width=2)
 
@@ -2503,14 +2601,12 @@ class App:
                 return
             ph = photo(img.crop(rect))                            # o recorte aparece "aceso" sobre a tela escurecida
             state["photos"].append(ph)
-            n = len(state["rects"]) + 1
+            n = before + len(state["rects"]) + 1
             items = [canvas.create_image(rect[0], rect[1], image=ph, anchor="nw"),
                      canvas.create_rectangle(*rect, outline="#7ddc9a", width=3),
+                     canvas.create_oval(rect[0] + 2, rect[1] + 2, rect[0] + 26, rect[1] + 26, fill="#7ddc9a", outline=""),
                      canvas.create_text(rect[0] + 14, rect[1] + 14, text=str(n), fill="#0d1020",
                                         font=("Segoe UI", 12, "bold"))]
-            items.insert(2, canvas.create_oval(rect[0] + 2, rect[1] + 2, rect[0] + 26, rect[1] + 26, fill="#7ddc9a",
-                                               outline=""))
-            canvas.tag_raise(items[3])
             state["rects"].append(rect)
             state["items"].append(items)
             redraw_tip()
@@ -2524,41 +2620,53 @@ class App:
                     canvas.delete(it)
                 redraw_tip()
 
-        def finish(_e: Any = None) -> None:
-            cuts = crop_shots(img, state["rects"])
-            close()
-            if not cuts:
-                return
-            self.shots.extend(cuts)
-            self.shots = self.shots[:MAX_SHOTS]
-            self.update_shots()
-            msg = (f"✂ {len(self.shots)} recorte(s) prontos. Escreva o pedido (ex.: \"pesquise esse cliente\") e envie; "
-                   "ou recorte mais (Ctrl+Alt+R) em outra página antes.")
-            if self.bar is not None:
-                self.bar.deiconify()
-                self.bar_open_ask(True)
-                self.show_bubble([{"text": msg}])
-            else:
-                self.add_message(msg, "aviso")
-                self.bring_up()
-
-        def close(_e: Any = None) -> None:
+        def keep() -> None:
+            session["cuts"].extend(crop_shots(img, state["rects"]))
             self.snip_win = None
             try:
                 win.destroy()
             except Exception:
                 pass
+
+        def pause(_e: Any = None) -> None:
+            """Guarda os recortes desta tela e libera a tela (o painel no topo continua o modo recorte)."""
+            keep()
+            self.show_snip_panel()
+
+        def finish(_e: Any = None) -> None:
+            keep()
+            self.finish_snip()
+
+        def cancel(_e: Any = None) -> None:
+            self.snip_win = None
+            try:
+                win.destroy()
+            except Exception:
+                pass
+            self.cancel_snip()
+        x = img.width // 2
+        for i, (caption, cmd, color) in enumerate((("⏸ Pausar (Espaço)", pause, "#7ddc9a"),
+                                                   ("✔ Concluir (Enter)", finish, "#ffffff"),
+                                                   ("✕ Cancelar", cancel, "#ffb86b"))):
+            item = canvas.create_text(x + (i - 1) * 170, bar_y, text=tk_safe(caption), fill=color,
+                                      font=("Segoe UI", 11, "bold underline"))
+            canvas.tag_bind(item, "<ButtonRelease-1>", lambda e, c=cmd: c())
+            canvas.tag_bind(item, "<Enter>", lambda e: canvas.configure(cursor="hand2"))
+            canvas.tag_bind(item, "<Leave>", lambda e: canvas.configure(cursor="crosshair"))
+            buttons.append(item)
+        redraw_tip()
         canvas.bind("<ButtonPress-1>", press)
         canvas.bind("<B1-Motion>", drag)
         canvas.bind("<ButtonRelease-1>", release)
         canvas.bind("<Button-3>", undo)
         win.bind("<Return>", finish)
         win.bind("<KP_Enter>", finish)
+        win.bind("<space>", pause)
+        win.bind("<Escape>", pause)                               # Esc não perde nada: só pausa
         win.bind("<BackSpace>", undo)
-        win.bind("<Escape>", close)
         self.snip_win = win
         self.snip_actions = {"press": press, "drag": drag, "release": release, "finish": finish, "undo": undo,
-                             "close": close, "state": state}
+                             "pause": pause, "cancel": cancel, "state": state}
         win.after(50, win.focus_force)
 
     # ------------------------------------------------------------ olhar a tela
@@ -4391,12 +4499,21 @@ def autotest(out_path: str) -> int:
                 class Ev:
                     def __init__(self, x: int, y: int) -> None:
                         self.x, self.y = x, y
-                for (x0, y0), (x1, y1) in (((10, 10), (200, 150)), ((300, 200), (620, 390)), ((5, 5), (8, 8))):
-                    acts["press"](Ev(x0, y0))
-                    acts["drag"](Ev(x1, y1))
-                    acts["release"](Ev(x1, y1))
-                result["recortes_na_tela"] = len(acts["state"]["rects"])
+                def cut(a: Dict[str, Any], x0: int, y0: int, x1: int, y1: int) -> None:
+                    a["press"](Ev(x0, y0))
+                    a["drag"](Ev(x1, y1))
+                    a["release"](Ev(x1, y1))
+                cut(acts, 10, 100, 200, 250)
+                cut(acts, 5, 300, 8, 303)                           # minúsculo: ignorado
                 shot("recortes")
+                acts["pause"]()                                   # v1.20: pausa (a tela fica livre, o painel segura)
+                panel = (app.snip_session or {}).get("panel")
+                result["recorte_pausado"] = bool(panel is not None and alive(panel) and not alive(app.snip_win))
+                shot("recortes_pausado")
+                app.open_snipper(fake, {"left": 0, "top": 0})       # "✂ Recortar" de novo: junta mais
+                acts = app.snip_actions
+                cut(acts, 300, 200, 620, 390)
+                result["recortes_na_tela"] = len(app.snip_session["cuts"]) + len(acts["state"]["rects"])
                 acts["finish"]()
                 result["recortes_prontos"] = len(app.shots)
                 app.ask("resuma estes recortes")
@@ -4408,7 +4525,8 @@ def autotest(out_path: str) -> int:
             app.pump()
             sent = getattr(FakeApi, "last_shots", None) or []
             result["recortes_enviados"] = len(sent)
-            if result.get("recortes_na_tela") != 2 or result.get("recortes_prontos") != 2 or len(sent) != 2 or app.shots:
+            if (result.get("recortes_na_tela") != 2 or result.get("recortes_prontos") != 2 or len(sent) != 2 or app.shots
+                    or not result.get("recorte_pausado") or app.snip_session is not None):
                 problems.append(f"recortes: tela {result.get('recortes_na_tela')}, prontos {result.get('recortes_prontos')}, "
                                 f"enviados {len(sent)}")
             app.root.after(100, step_meet)
