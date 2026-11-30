@@ -772,7 +772,10 @@ def _route(service: Any, h: Any, method: str, sub: str, pair_body: Optional[Dict
         return
     try:
         if sub == "eu" and method == "GET":
+            member = getattr(service, "member", None) or {}            # v13.79: o nome para a saudação do app
+            who = str(member.get("nome") or getattr(engine, "OWNER_NAME", "") or "").split()
             h._send_json(200, {"agente": engine.AGENT_NAME, "versao": engine.BYTE_VERSION, "aparelho": device.get("name"),
+                               "usuario": who[0] if who and who[0].lower() not in ("você", "voce") else "",
                                "visao": bool(hasattr(service.llm, "azure_active") and service.llm.azure_active())})
         elif sub == "avisos" and method == "GET":
             from .telegram_bridge import EMAIL_CARD_RE

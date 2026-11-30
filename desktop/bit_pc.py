@@ -33,7 +33,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 APP_NAME = "Bit no PC"
-VERSION = "1.22"
+VERSION = "1.23"
 IS_WINDOWS = sys.platform.startswith("win")
 BLOCKED_WORDS = ("senha", "password", "1password", "bitwarden", "keepass", "lastpass", "inprivate", "incognito",
                  "anônima", "anonima", "private browsing", "navegação privada", "internet banking", "banco do brasil",
@@ -189,6 +189,31 @@ def cleanup_old_exe() -> None:
                 os.remove(old)
         except OSError:
             pass
+
+
+WEEKDAYS = ("segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo")
+
+
+def greeting(name: str = "", now: Optional[Any] = None) -> str:
+    """v1.23: a saudação ao abrir o Bit, de acordo com a hora e o dia da semana."""
+    import datetime as dt
+    now = now or dt.datetime.now()
+    hour, day = now.hour, now.weekday()
+    part = "Bom dia" if 5 <= hour < 12 else ("Boa tarde" if 12 <= hour < 18 else "Boa noite")
+    who = f", {name}" if name else ""
+    if hour < 5:
+        extra = "Trabalhando de madrugada? Vou ser rápido para você descansar logo."
+    elif day == 0:
+        extra = "Boa semana! Me diga por onde começamos." if hour < 12 else "Segunda-feira rendendo? Conte comigo."
+    elif day == 4:
+        extra = "Sextou! Vamos fechar a semana com tudo em dia." if hour < 18 else "Sextou! Bom descanso no fim de semana."
+    elif day >= 5:
+        extra = f"Trabalhando no {WEEKDAYS[day]}? Vou ajudar a terminar rápido."
+    elif hour >= 18:
+        extra = "Fim de expediente: quer que eu adiante algo para amanhã?"
+    else:
+        extra = f"Boa {WEEKDAYS[day]}! Em que posso ajudar?" if day in (1, 2, 3) else "Em que posso ajudar?"
+    return f"{part}{who}! {extra}"
 
 
 # ================================================================== configuração (token protegido pelo Windows)
@@ -2196,7 +2221,8 @@ def open_meeting_sources(system: bool = True, mic: bool = True) -> Tuple[List[Au
 ICON_FONT = "Segoe MDL2 Assets"           # ícones do próprio Windows 10/11 (sem baixar nada)
 ICONS = {"preparar": ("\uE70F", "✎"), "chat": ("", "✉"), "olhar": ("", "◉"), "vivo": ("", "●"), "parar": ("", "■"),
          "voz": ("", "♪"), "mudo": ("", "♪"), "sino": ("", "!"), "abrir": ("", "⤢"),
-         "fechar": ("", "✕"), "arrastar": ("", "⋮"), "enviar": ("", "➜"), "reuniao": ("\uE720", "⏺")}
+         "fechar": ("", "✕"), "arrastar": ("", "⋮"), "enviar": ("", "➜"), "reuniao": ("\uE720", "⏺"),
+         "atualizar": ("\uE72C", "↻")}
 
 
 class App:
@@ -2261,6 +2287,7 @@ class App:
             self.show_main()
             if self.cfg.get("modo") == "compacto":
                 self.root.after(50, self.show_companion)
+            self.root.after(300, self.startup_hello)                # v1.23: saudação + /status ao abrir
         else:
             self.show_pairing()
         self.root.after(150, self.pump)
@@ -2403,6 +2430,7 @@ class App:
             self.show_main()
             self.add_message(f"✔ Conectado ao {res.get('agente', 'Bit')}. Atalhos: Ctrl+Alt+B abre o Bit · "
                              "Ctrl+Alt+L liga a ajuda ao vivo. Experimente o modo compacto (botão no topo).", "aviso")
+            self.root.after(300, self.startup_hello)               # v1.23: saudação + /status
         self.run_bg(lambda: self.api_factory(base, "").call("POST", "parear", {"codigo": code, "nome": name}), done,
                     lambda m: self.pair_status.configure(text=tk_safe(m), fg=self.RED))
 
@@ -2425,6 +2453,7 @@ class App:
         top.pack(fill="x")
         self.label(top, self.cfg.get("agente") or "Bit", 14, bold=True).pack(side="left")
         self.button(top, "Desconectar", self.disconnect).pack(side="right")
+        self.button(top, "↻", self.update_all).pack(side="right", padx=(self.px(6), 0))   # v1.23: verificar/atualizar
         self.button(top, "▭ Modo compacto", self.show_companion, primary=True).pack(side="right", padx=self.px(6))
         # de baixo para cima: o que precisa sempre aparecer entra primeiro (a conversa fica com o espaço que sobrar)
         self.label(f, "Ctrl+Alt+B abre o Bit · Ctrl+Alt+L ajuda ao vivo · Ctrl+Alt+R recorta partes da tela", 8, self.MUTED,
@@ -2605,6 +2634,77 @@ class App:
             self.quit()
         else:
             self.notice("Não consegui trocar a versão agora (arquivo em uso?). Ela entra na próxima vez que o Bit abrir.")
+
+    def startup_hello(self) -> None:
+        """Ao abrir: saudação de acordo com a hora e o dia, e o /status do agente (e a versão deste app)."""
+        if self.api is None:
+            return
+
+        def work() -> Dict[str, Any]:
+            out: Dict[str, Any] = {"nome": "", "status": ""}
+            try:
+                out["nome"] = str(self.api.call("GET", "eu", timeout=20).get("usuario") or "")
+            except Exception:
+                pass
+            try:
+                msgs = self.api.call("POST", "conversa", {"texto": "/status"}, timeout=40).get("mensagens") or []
+                text = "\n".join(str(m.get("text") or "") for m in msgs).strip()
+                out["status"] = "" if "só do dono" in text else text
+            except Exception as err:
+                out["status"] = f"⚠ Não consegui falar com o agente agora: {err}"
+            return out
+
+        def show(res: Dict[str, Any]) -> None:
+            hello = greeting(res.get("nome") or "")
+            self.add_message(hello, "bit")
+            pc_line = f"Bit no PC v{VERSION}" + ("" if install_kind() else " (cópia fora da instalação: sem atualização automática)")
+            self.add_message("Status: " + "\n".join(x for x in (res.get("status"), pc_line) if x), "aviso")
+            if self.bar is not None:
+                self.show_bubble([{"text": hello}])
+        self.run_bg(work, show, lambda m: self.add_message(greeting(), "bit"))
+
+    def update_all(self) -> None:
+        """↻: o /atualizar do agente (servidor) e a verificação deste app; havendo versão nova do app, instala e reinicia."""
+        if self.api is None:
+            return
+        if self.meeting is not None:
+            self.notice("Termine a transcrição da reunião antes de atualizar.")
+            return
+        self.add_message("↻ Verificar e atualizar", "eu")
+        if self.bar is not None:
+            self.show_bubble([{"text": "↻ Verificando atualizações…"}], wait=True)
+
+        def work() -> Dict[str, Any]:
+            out: Dict[str, Any] = {"servidor": "", "app": None, "app_msg": ""}
+            try:
+                msgs = self.api.call("POST", "conversa", {"texto": "/atualizar"}, timeout=60).get("mensagens") or []
+                out["servidor"] = "\n".join(str(m.get("text") or "") for m in msgs).strip()
+            except Exception as err:
+                out["servidor"] = f"⚠ Servidor: {err}"
+            if not install_kind():
+                out["app_msg"] = (f"Bit no PC v{VERSION}: esta cópia está fora da pasta de instalação e não se atualiza "
+                                  "sozinha (instale pelo PowerShell ou use o BitPC.exe).")
+                return out
+            try:
+                info = self.check_update_now() if not self.test_mode else None
+            except Exception as err:
+                out["app_msg"] = f"⚠ Bit no PC: não consegui verificar agora ({type(err).__name__}: {str(err)[:120]})."
+                return out
+            if info is None:
+                out["app_msg"] = f"✔ Bit no PC v{VERSION}: já é a versão mais nova."
+            else:
+                out["app"] = info
+                out["app_msg"] = f"⬇ Bit no PC {info['versao']} baixado e conferido: reiniciando para instalar…"
+            return out
+
+        def done(res: Dict[str, Any]) -> None:
+            text = "\n".join(x for x in (res.get("servidor"), res.get("app_msg")) if x)
+            self.add_message(text, "bit")
+            if self.bar is not None:
+                self.show_bubble([{"text": text}])
+            if res.get("app"):
+                self.root.after(1500, lambda: self.restart_for_update(res["app"]))
+        self.run_bg(work, done)
 
     # ------------------------------------------------------------ recortes da tela (v1.19)
     def update_shots(self) -> None:
@@ -3936,6 +4036,7 @@ class App:
                               ("preparar", lambda: self.bar_open_prepare(), "Preparar e-mail, planilha, slides, documento"),
                               ("voz", self.toggle_voice, "Orientação por voz: liga/desliga"),
                               ("sino", self.show_notices, "Avisos"),
+                              ("atualizar", self.update_all, "↻ Verificar e instalar atualizações (Bit e servidor)"),
                               ("abrir", self.show_window, "Abrir a janela completa"),
                               ("fechar", self.quit, "Fechar o Bit")):
             self.bar_buttons[key] = self.icon(row, key, cmd, tip)
@@ -4432,6 +4533,12 @@ class FakeApi:
     def call(self, method: str, sub: str, body: Optional[Dict[str, Any]] = None, timeout: float = 60.0) -> Dict[str, Any]:
         if sub == "parear":
             return {"token": "t" * 43, "agente": "Bit"}
+        if sub == "eu":
+            return {"agente": "Bit", "versao": "13.79", "usuario": "Ana"}
+        if sub == "conversa" and (body or {}).get("texto") == "/status":
+            return {"mensagens": [{"text": "Bit v13.79 · no ar\nModelo: azure:bit-mini", "buttons": []}]}
+        if sub == "conversa" and (body or {}).get("texto") == "/atualizar":
+            return {"mensagens": [{"text": "🔄 Conferindo o GitHub agora.", "buttons": []}]}
         if sub == "conversa":
             if (body or {}).get("telas"):
                 FakeApi.last_shots = list(body["telas"])               # type: ignore[attr-defined]
@@ -4725,6 +4832,19 @@ def autotest(out_path: str) -> int:
                     or not result.get("recorte_pausado") or app.snip_session is not None):
                 problems.append(f"recortes: tela {result.get('recortes_na_tela')}, prontos {result.get('recortes_prontos')}, "
                                 f"enviados {len(sent)}")
+            chat = app.chat.get("1.0", "end") if alive(app.chat) else ""
+            result["saudacao"] = any(g in chat for g in ("Bom dia, Ana", "Boa tarde, Ana", "Boa noite, Ana")) and "Status: Bit v13.79" in chat
+            if not result["saudacao"]:
+                problems.append("saudação + /status ao abrir não apareceram na conversa")
+            app.update_all()                                      # v1.23: o botão ↻
+            app.root.after(1500, step_update)
+
+        def step_update() -> None:
+            app.pump()
+            chat = app.chat.get("1.0", "end") if alive(app.chat) else ""
+            result["botao_atualizar"] = "Conferindo o GitHub" in chat and "Bit no PC v" in chat
+            if not result["botao_atualizar"]:
+                problems.append("o botão ↻ não respondeu com o servidor e o app")
             app.root.after(100, step_meet)
 
         def step_images() -> None:

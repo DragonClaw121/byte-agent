@@ -43,6 +43,16 @@ conversa, memória, tarefas e e-mails do Telegram.
    - **Se estiver ocupado:** durante a transcrição de uma reunião, o Bit espera você terminar.
    - **Pareamento:** continua o mesmo.
 
+   **Botão ↻ (v1.23):** fica no topo da janela e na barra compacta, e faz tudo de uma vez:
+   - o `/atualizar` do agente (servidor);
+   - a verificação deste app: se houver versão nova, baixa, confere, instala e reinicia o Bit;
+   - se já estiver na última versão, só avisa.
+
+   O aviso com **↻ Reiniciar e atualizar agora** só aparece quando existe uma versão mais nova que a sua.
+
+   **Ao abrir (v1.23):** o Bit cumprimenta de acordo com a hora e o dia (bom dia, boa semana, sextou...) e mostra o
+   `/status` do agente e a versão do app.
+
    As versões até a 1.21 não têm o atualizador: atualize uma última vez à mão, com o comando do PowerShell acima ou
    baixando o .exe de novo.
 2. **Conectar:** no **painel do Bit** (ou da Matrix), aba **⚡ Comandos** → **🔗 Gerar link de conexão**. No

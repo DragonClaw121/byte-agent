@@ -361,3 +361,15 @@ def test_self_update_downloads_checks_and_swaps(tmp_path, monkeypatch):
     (tmp_path / "bit_pc.novo.py").write_bytes(source + b"#")                           # pendente corrompido: ignorado
     (tmp_path / "atualizacao.json").write_text(json.dumps(dict(info, sha256=hashlib.sha256(source).hexdigest())))
     assert bit_pc.read_pending() is None
+
+
+def test_greeting_follows_the_hour_and_the_day():
+    """v1.23: saudação ao abrir, de acordo com a hora e o dia da semana."""
+    import datetime as dt
+    monday_9 = dt.datetime(2026, 11, 30, 9, 0)
+    assert bit_pc.greeting("Ana", monday_9) == "Bom dia, Ana! Boa semana! Me diga por onde começamos."
+    assert bit_pc.greeting("", dt.datetime(2026, 12, 2, 14, 0)).startswith("Boa tarde! Boa quarta!")
+    assert "Sextou" in bit_pc.greeting("Ana", dt.datetime(2026, 12, 4, 10, 0))
+    assert bit_pc.greeting("Ana", dt.datetime(2026, 12, 1, 20, 0)).startswith("Boa noite, Ana! Fim de expediente")
+    assert "sábado" in bit_pc.greeting("Ana", dt.datetime(2026, 12, 5, 11, 0))
+    assert "madrugada" in bit_pc.greeting("Ana", dt.datetime(2026, 12, 1, 2, 0))

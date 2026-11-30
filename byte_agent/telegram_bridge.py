@@ -632,13 +632,17 @@ class TelegramBridge:
             llm = full["llm"]
             hw = llm.get("gpu_hardware") or {}
             prov = llm.get("provision_state") or {}
-            self.send(chat_id, "\n".join([
-                f"{full.get('agent_name') or 'Matrix'} v{full.get('version', '?')}",
-                f"Modelo: {llm.get('active_provider')}:{llm.get('active_model')}",
-                f"Ollama: {'online' if llm.get('ollama_online') else 'offline'} | carregado: {', '.join(llm.get('ollama_loaded_vram') or []) or 'nada'}",
-                f"GPU: {hw.get('gpu_name')} | VRAM livre {hw.get('vram_free_gb')}/{hw.get('vram_total_gb')} GB | RAM livre {hw.get('ram_free_gb')} GB",
-                f"Provisionador: {prov.get('stage')} ({prov.get('progress_pct')}%)",
-            ]))
+            lines = [f"{full.get('agent_name') or 'Matrix'} v{full.get('version', '?')} · no ar",
+                     f"Modelo: {llm.get('active_provider')}:{llm.get('active_model')}"]
+            if llm.get("active_provider") != "azure" or llm.get("ollama_online"):   # v13.79: só o que vale para a nuvem
+                lines.append(f"Ollama: {'online' if llm.get('ollama_online') else 'offline'} | carregado: "
+                             f"{', '.join(llm.get('ollama_loaded_vram') or []) or 'nada'}")
+            if hw.get("gpu_name"):
+                lines.append(f"GPU: {hw.get('gpu_name')} | VRAM livre {hw.get('vram_free_gb')}/{hw.get('vram_total_gb')} GB | "
+                             f"RAM livre {hw.get('ram_free_gb')} GB")
+            if prov.get("stage") and str(prov.get("stage")).lower() not in ("idle", "pronto", "ready", "done", "none"):
+                lines.append(f"Provisionador: {prov.get('stage')} ({prov.get('progress_pct')}%)")
+            self.send(chat_id, "\n".join(lines))
         elif cmd == "/modelo":
             if not arg:
                 llm = self._dispatch("status").get("llm") or {}

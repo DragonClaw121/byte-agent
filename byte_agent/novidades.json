@@ -188,5 +188,13 @@
   "itens": [
    "Bit no PC 1.22: atualização automática — baixa a versão nova em segundo plano (conferida pelo SHA-256 e só depois dos testes no Windows) e ela entra com \"Reiniciar e atualizar agora\" ou na próxima vez que o Bit abrir"
   ]
+ },
+ {
+  "versao": "13.79",
+  "itens": [
+   "Bit no PC 1.23: botão ↻ (janela e barra compacta) — faz o /atualizar do agente e verifica, instala e reinicia o próprio app",
+   "Ao abrir, o Bit cumprimenta de acordo com a hora e o dia e mostra o /status",
+   "/status mais limpo na nuvem (sem as linhas de GPU/Ollama vazias)"
+  ]
  }
 ]
