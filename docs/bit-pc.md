@@ -31,6 +31,20 @@ conversa, memória, tarefas e e-mails do Telegram.
    - **Link do VirusTotal** pelo hash. Se ninguém tiver enviado o arquivo ainda, dá para enviar lá.
 
    Nada disso substitui uma assinatura digital: o Windows e alguns antivírus ainda podem avisar.
+   **Atualização automática (v1.22):** a partir da 1.22, o Bit se atualiza sozinho, tanto o instalado pelo PowerShell
+   quanto o `BitPC.exe`.
+   - **Quando procura:** 1 minuto depois de abrir e a cada 6 horas.
+   - **De onde baixa:** do manifesto `versao.json` da release, que só é publicado depois que os testes no Windows passam.
+   - **Como baixa:** em segundo plano, ao lado da versão atual. O Bit confere o SHA-256 publicado e, se não bater,
+     descarta o arquivo. Se a versão nova pedir outras bibliotecas, ele as instala antes.
+   - **Quando entra:**
+     - pelo botão **↻ Reiniciar e atualizar agora**, no aviso que aparece;
+     - ou sozinha, na próxima vez que o Bit abrir.
+   - **Se estiver ocupado:** durante a transcrição de uma reunião, o Bit espera você terminar.
+   - **Pareamento:** continua o mesmo.
+
+   As versões até a 1.21 não têm o atualizador: atualize uma última vez à mão, com o comando do PowerShell acima ou
+   baixando o .exe de novo.
 2. **Conectar:** no **painel do Bit** (ou da Matrix), aba **⚡ Comandos** → **🔗 Gerar link de conexão**. No
    Telegram, o equivalente é `/pc`. O link (`https://.../pc/bit#123456`) vale 10 minutos e só uma vez.
 3. Cole o link no app e clique em **Conectar**.

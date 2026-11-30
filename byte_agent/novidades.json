@@ -182,5 +182,11 @@
    "\"Abra esse e-mail no Outlook\" reabre o último e-mail e já manda para o Outlook",
    "Responder só com os endereços (\"fulano@empresa.com e ciclano@...\") continua o e-mail que está sendo preparado"
   ]
+ },
+ {
+  "versao": "13.78",
+  "itens": [
+   "Bit no PC 1.22: atualização automática — baixa a versão nova em segundo plano (conferida pelo SHA-256 e só depois dos testes no Windows) e ela entra com \"Reiniciar e atualizar agora\" ou na próxima vez que o Bit abrir"
+  ]
  }
 ]

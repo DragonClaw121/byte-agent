@@ -16,6 +16,7 @@ Rodar sem instalar: python bit_pc.py   (precisa de: pip install mss pillow)
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 import os
@@ -32,7 +33,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 APP_NAME = "Bit no PC"
-VERSION = "1.21"
+VERSION = "1.22"
 IS_WINDOWS = sys.platform.startswith("win")
 BLOCKED_WORDS = ("senha", "password", "1password", "bitwarden", "keepass", "lastpass", "inprivate", "incognito",
                  "anônima", "anonima", "private browsing", "navegação privada", "internet banking", "banco do brasil",
@@ -42,6 +43,152 @@ LIVE_MIN_SEND_S = 6.0          # o assistente observa: no máximo 1 quadro a cad
 LIVE_IDLE_STOP_S = 1200        # desliga sozinho depois de 20 min sem mudança na tela (parado, não gasta nada)
 DOCS_DIR = os.path.join(os.path.expanduser("~"), "Documents", "Bit")       # onde ficam planilhas e apresentações
 CHANGE_THRESHOLD = 4.0         # diferença média (0-255) na miniatura para contar como "mudou"
+
+
+# ================================================================== atualização automática (v1.22)
+UPDATE_BASE = "https://github.com/DragonClaw121/byte-agent/releases/download/app-bit-pc"
+UPDATE_CHECK_S = 6 * 3600          # procura versão nova ao abrir (depois de 1 min) e a cada 6 h
+# as bibliotecas do app (as mesmas do instalar.ps1): se a versão nova pedir outras, a atualização instala antes
+DEPENDENCIES = ["mss==9.0.2", "pillow==11.0.0", "olefile==0.47", "PyAudioWPatch==0.2.12.9"]
+
+
+def version_tuple(v: Any) -> Tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in str(v or "").strip().split("."))
+    except ValueError:
+        return (0,)
+
+
+def install_kind() -> str:
+    """'exe' (BitPC.exe), 'script' (instalado pelo PowerShell em %LOCALAPPDATA%\\BitPC) ou '' (outro lugar, ex.: o
+    código do repositório: não se atualiza sozinho)."""
+    if getattr(sys, "frozen", False):
+        return "exe"
+    base = os.environ.get("LOCALAPPDATA", "")
+    here = os.path.dirname(os.path.abspath(__file__))
+    if base and os.path.normcase(here) == os.path.normcase(os.path.join(base, "BitPC")):
+        return "script"
+    return ""
+
+
+def _download(url: str, limit: int = 80 * 1024 * 1024, timeout: float = 60.0) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": f"BitPC/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("arquivo grande demais")
+    return data
+
+
+def update_manifest(fetch: Optional[Callable[[str], bytes]] = None) -> Optional[Dict[str, Any]]:
+    """O manifesto da última versão publicada (só sai depois que os testes no Windows passam): versao, sha256 do .exe e
+    do bit_pc.py e as bibliotecas. None se não houver versão MAIS NOVA que esta."""
+    raw = (fetch or (lambda u: _download(u, 64 * 1024, 15)))(UPDATE_BASE + "/versao.json")
+    data = json.loads(raw.decode("utf-8"))
+    version = str(data.get("versao") or "")
+    if not re.fullmatch(r"\d+(\.\d+){1,3}", version) or version_tuple(version) <= version_tuple(VERSION):
+        return None
+    return data
+
+
+def pending_path() -> str:
+    return os.path.join(config_dir(), "atualizacao.json")
+
+
+def stage_update(manifest: Dict[str, Any], kind: str, fetch: Optional[Callable[[str], bytes]] = None,
+                 target: str = "", pip: Optional[Callable[[List[str]], None]] = None) -> Dict[str, Any]:
+    """Baixa a versão nova AO LADO da atual (BitPC.novo.exe / bit_pc.novo.py), confere o SHA-256 do manifesto e deixa
+    pendente: ela entra ao reiniciar o Bit (botão no aviso) ou na próxima vez que ele abrir."""
+    asset = "BitPC.exe" if kind == "exe" else "bit_pc.py"
+    expected = str(((manifest.get("exe") if kind == "exe" else manifest.get("py")) or {}).get("sha256") or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("manifesto sem o SHA-256 do arquivo")
+    data = (fetch or _download)(f"{UPDATE_BASE}/{asset}")
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("o arquivo baixado não confere com o SHA-256 publicado")
+    if kind == "script":
+        source = data.decode("utf-8")
+        compile(source, "bit_pc.py", "exec")                     # arquivo inteiro e válido
+        if f'VERSION = "{manifest["versao"]}"' not in source:
+            raise ValueError("versão do arquivo diferente da do manifesto")
+        wanted = [str(d) for d in manifest.get("dependencias") or [] if re.fullmatch(r"[A-Za-z0-9_.-]+==[\w.]+", str(d))]
+        if wanted and sorted(wanted) != sorted(DEPENDENCIES):
+            (pip or install_dependencies)(wanted)
+    current = target or (sys.executable if kind == "exe" else os.path.abspath(__file__))
+    folder, name = os.path.split(current)
+    new_path = os.path.join(folder, "BitPC.novo.exe" if kind == "exe" else "bit_pc.novo.py")
+    with open(new_path + ".tmp", "wb") as fh:
+        fh.write(data)
+    os.replace(new_path + ".tmp", new_path)
+    info = {"versao": manifest["versao"], "tipo": kind, "arquivo": new_path, "atual": current, "sha256": expected}
+    with open(pending_path(), "w", encoding="utf-8") as fh:
+        json.dump(info, fh)
+    return info
+
+
+def install_dependencies(wanted: List[str]) -> None:
+    exe = sys.executable
+    python = os.path.join(os.path.dirname(exe), "python.exe") if exe.lower().endswith("pythonw.exe") else exe
+    subprocess.run([python, "-m", "pip", "install", "--disable-pip-version-check", "-q"] + wanted, check=True,
+                   timeout=600, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def read_pending() -> Optional[Dict[str, Any]]:
+    try:
+        with open(pending_path(), encoding="utf-8") as fh:
+            info = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict) or version_tuple(info.get("versao")) <= version_tuple(VERSION):
+        return None
+    try:
+        with open(info["arquivo"], "rb") as fh:
+            if hashlib.sha256(fh.read()).hexdigest() != info.get("sha256"):
+                return None
+    except (OSError, KeyError):
+        return None
+    return info
+
+
+def apply_update(info: Dict[str, Any], launch: bool = True) -> bool:
+    """Troca a versão: o .exe em uso é RENOMEADO (o Windows deixa) e o novo entra no lugar; o script é substituído.
+    Abre a versão nova e devolve True (quem chamou fecha esta). Se algo falhar, volta como estava."""
+    current, new_path = info["atual"], info["arquivo"]
+    try:
+        if info["tipo"] == "exe":
+            old = current[:-4] + ".antigo.exe"
+            if os.path.exists(old):
+                os.remove(old)
+            os.replace(current, old)
+            try:
+                os.replace(new_path, current)
+            except OSError:
+                os.replace(old, current)                          # desfaz
+                raise
+            cmd = [current, "--atualizado"]
+        else:
+            os.replace(new_path, current)
+            cmd = [sys.executable, current, "--atualizado"]
+        try:
+            os.remove(pending_path())
+        except OSError:
+            pass
+        if launch:
+            subprocess.Popen(cmd, cwd=os.path.dirname(current), close_fds=True,
+                             creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        return True
+    except Exception:
+        return False
+
+
+def cleanup_old_exe() -> None:
+    if getattr(sys, "frozen", False):
+        old = sys.executable[:-4] + ".antigo.exe"
+        try:
+            if os.path.exists(old):
+                os.remove(old)
+        except OSError:
+            pass
 
 
 # ================================================================== configuração (token protegido pelo Windows)
@@ -2080,6 +2227,7 @@ class App:
         self.shots_label = None
         self.snip_win = None
         self.snip_session: Optional[Dict[str, Any]] = None       # v1.20: modo recorte (com pausa)
+        self.update_offered = ""                                   # v1.22: versão nova já avisada
         self.my_pid = os.getpid()
         self.root = tk.Tk()
         self.root.title(APP_NAME)
@@ -2122,6 +2270,8 @@ class App:
             threading.Thread(target=self.track_foreground, daemon=True, name="janela-em-uso").start()
             threading.Thread(target=self.poll_notices, daemon=True, name="avisos").start()
             threading.Thread(target=self.location_loop, daemon=True, name="localizacao").start()
+            if install_kind():
+                threading.Thread(target=self.update_loop, daemon=True, name="atualizacao").start()
 
     # ------------------------------------------------------------ utilidades de interface
     def px(self, value: float) -> int:
@@ -2167,6 +2317,8 @@ class App:
                     self.toggle_live()
                 elif kind == "recortar":
                     self.snip()
+                elif kind == "atualizacao":
+                    self.offer_restart(payload)
                 elif kind == "aviso":
                     if isinstance(payload, tuple):                    # v1.12: aviso com botões (ação e 👍/👎)
                         text, buttons = payload
@@ -2412,6 +2564,47 @@ class App:
             pass
         self.add_message(label, "eu")
         self.run_bg(lambda: self.api.call("POST", "conversa", {"botao": data}, timeout=120), self.on_reply)
+
+    # ------------------------------------------------------------ atualização automática (v1.22)
+    def update_loop(self) -> None:
+        time.sleep(60)
+        while True:
+            try:
+                self.check_update_now()
+            except Exception:
+                pass
+            time.sleep(UPDATE_CHECK_S)
+
+    def check_update_now(self) -> Optional[Dict[str, Any]]:
+        """Procura, baixa e confere a versão nova em segundo plano; avisa quando ela está pronta para entrar."""
+        kind = install_kind()
+        if not kind:
+            return None
+        info = read_pending()
+        if info is None:
+            manifest = update_manifest()
+            if manifest is None:
+                return None
+            info = stage_update(manifest, kind)
+        if not self.update_offered or self.update_offered != info["versao"]:
+            self.update_offered = info["versao"]
+            self.events.put(("atualizacao", info))
+        return info
+
+    def offer_restart(self, info: Dict[str, Any]) -> None:
+        busy = self.live is not None or self.meeting is not None
+        self.notice(f"Bit no PC {info['versao']} baixado e conferido. Ele entra ao reiniciar"
+                    + (" (termine a reunião/assistente antes)" if busy else "") + " ou na próxima vez que o Bit abrir.",
+                    action=("↻ Reiniciar e atualizar agora", lambda: self.restart_for_update(info)))
+
+    def restart_for_update(self, info: Dict[str, Any]) -> None:
+        if self.meeting is not None:
+            self.notice("Termine a transcrição da reunião antes de atualizar.")
+            return
+        if apply_update(info):
+            self.quit()
+        else:
+            self.notice("Não consegui trocar a versão agora (arquivo em uso?). Ela entra na próxima vez que o Bit abrir.")
 
     # ------------------------------------------------------------ recortes da tela (v1.19)
     def update_shots(self) -> None:
@@ -4648,6 +4841,12 @@ def autotest(out_path: str) -> int:
 def main() -> int:
     if len(sys.argv) >= 3 and sys.argv[1] == "--autoteste":
         return autotest(sys.argv[2])
+    if "--atualizado" in sys.argv[1:]:
+        time.sleep(2)                                           # a versão anterior termina de fechar (atalhos livres)
+    cleanup_old_exe()
+    pending = read_pending() if install_kind() else None        # v1.22: versão já baixada entra ao abrir
+    if pending is not None and apply_update(pending):
+        return 0
     dpi_aware()
     App().run()
     return 0

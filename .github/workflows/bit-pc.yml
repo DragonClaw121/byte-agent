@@ -107,10 +107,27 @@ jobs:
           $h = (Get-FileHash dist\BitPC.exe -Algorithm SHA256).Hash.ToLower()
           "$h  BitPC.exe" | Out-File -Encoding ascii -NoNewline dist\BitPC.exe.sha256
           Write-Output "SHA-256: $h"
+      - name: Manifesto da atualização automática (versao.json)
+        shell: python
+        run: |
+          # o app (v1.22+) lê este manifesto: só existe depois que os testes no Windows passaram
+          import ast, hashlib, json, shutil, time
+          src = open("desktop/bit_pc.py", encoding="utf-8").read()
+          consts = {t.id: ast.literal_eval(n.value) for n in ast.parse(src).body if isinstance(n, ast.Assign)
+                    for t in n.targets if isinstance(t, ast.Name) and t.id in ("VERSION", "DEPENDENCIES")}
+          shutil.copy("desktop/bit_pc.py", "dist/bit_pc.py")
+          sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+          manifest = {"versao": consts["VERSION"], "dependencias": consts["DEPENDENCIES"],
+                      "exe": {"sha256": sha("dist/BitPC.exe")}, "py": {"sha256": sha("dist/bit_pc.py")},
+                      "publicado": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+          json.dump(manifest, open("dist/versao.json", "w", encoding="utf-8"))
+          print(json.dumps(manifest, indent=1))
       - name: Atestado de origem (GitHub)
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: dist/BitPC.exe
+          subject-path: |
+            dist/BitPC.exe
+            dist/bit_pc.py
       - name: Publicar
         shell: bash
         env:
@@ -134,13 +151,17 @@ jobs:
             | while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id" || true; done
           for i in 1 2 3 4 5 6 7 8; do
             if gh api "repos/$GITHUB_REPOSITORY/releases/tags/app-bit-pc" >/dev/null 2>&1; then
-              gh release upload app-bit-pc dist/BitPC.exe dist/BitPC.exe.sha256 --clobber && gh release edit app-bit-pc --title "$TITLE" --notes "$NOTES" --draft=false
+              gh release upload app-bit-pc dist/BitPC.exe dist/BitPC.exe.sha256 dist/bit_pc.py --clobber \
+                && gh release upload app-bit-pc dist/versao.json --clobber \
+                && gh release edit app-bit-pc --title "$TITLE" --notes "$NOTES" --draft=false
             else
-              gh release create app-bit-pc dist/BitPC.exe dist/BitPC.exe.sha256 --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" \
-                || gh release edit app-bit-pc --draft=false
+              gh release create app-bit-pc dist/BitPC.exe dist/BitPC.exe.sha256 dist/bit_pc.py --target "$GITHUB_SHA" \
+                --title "$TITLE" --notes "$NOTES" || gh release edit app-bit-pc --draft=false
+              gh release upload app-bit-pc dist/versao.json --clobber
             fi
             sleep 5
-            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/app-bit-pc" --jq '.assets[].name' 2>/dev/null | grep -qx BitPC.exe; then
+            ASSETS=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/app-bit-pc" --jq '.assets[].name' 2>/dev/null)
+            if echo "$ASSETS" | grep -qx BitPC.exe && echo "$ASSETS" | grep -qx versao.json; then
               echo "Publicado: https://github.com/$GITHUB_REPOSITORY/releases/download/app-bit-pc/BitPC.exe"
               exit 0
             fi

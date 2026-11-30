@@ -329,3 +329,35 @@ def test_screen_cuts_helpers():
     import io
     widths = [Image.open(io.BytesIO(base64.b64decode(b))).width for b in bit_pc.encode_shots(big)]
     assert widths == [1024] * 4 and len(bit_pc.encode_shots(big[:2])) == 2
+
+
+def test_self_update_downloads_checks_and_swaps(tmp_path, monkeypatch):
+    """v1.22: o app acha a versão nova no manifesto da release, baixa ao lado, confere o SHA-256 e troca ao reiniciar."""
+    import hashlib
+    monkeypatch.setattr(bit_pc, "config_dir", lambda: str(tmp_path))
+    assert bit_pc.version_tuple("1.22") > bit_pc.version_tuple("1.9") and bit_pc.version_tuple("x") == (0,)
+    current = tmp_path / "bit_pc.py"
+    current.write_text('VERSION = "1.0"\n')
+    newer = bit_pc.VERSION.split(".")[0] + "." + str(int(bit_pc.VERSION.split(".")[1]) + 1)
+    source = f'VERSION = "{newer}"\nprint("oi")\n'.encode()
+    manifest = {"versao": newer, "py": {"sha256": hashlib.sha256(source).hexdigest()}, "exe": {"sha256": "0" * 64},
+                "dependencias": bit_pc.DEPENDENCIES}
+    files = {"versao.json": json.dumps(manifest).encode(), "bit_pc.py": source}
+    fetch = lambda url: files[url.rsplit("/", 1)[1]]                                  # noqa: E731
+    assert bit_pc.update_manifest(fetch)["versao"] == newer
+    assert bit_pc.update_manifest(lambda u: json.dumps({"versao": bit_pc.VERSION}).encode()) is None   # nada mais novo
+    pips = []
+    info = bit_pc.stage_update(manifest, "script", fetch, target=str(current), pip=pips.append)
+    assert pips == [] and (tmp_path / "bit_pc.novo.py").read_bytes() == source and current.read_text() == 'VERSION = "1.0"\n'
+    assert bit_pc.read_pending()["versao"] == newer
+    with pytest.raises(ValueError, match="SHA-256"):                                   # arquivo adulterado: recusado
+        bit_pc.stage_update(manifest, "script", lambda u: source + b"#", target=str(current))
+    bit_pc.stage_update(dict(manifest, dependencias=bit_pc.DEPENDENCIES + ["novo==1.0"]), "script", fetch,
+                        target=str(current), pip=pips.append)
+    assert pips == [bit_pc.DEPENDENCIES + ["novo==1.0"]]                               # biblioteca nova: instala antes
+    assert bit_pc.apply_update(bit_pc.read_pending(), launch=False)
+    assert current.read_bytes() == source and not (tmp_path / "bit_pc.novo.py").exists()
+    assert bit_pc.read_pending() is None                                               # aplicada: nada pendente
+    (tmp_path / "bit_pc.novo.py").write_bytes(source + b"#")                           # pendente corrompido: ignorado
+    (tmp_path / "atualizacao.json").write_text(json.dumps(dict(info, sha256=hashlib.sha256(source).hexdigest())))
+    assert bit_pc.read_pending() is None
