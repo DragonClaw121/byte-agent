@@ -33,7 +33,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 APP_NAME = "Bit no PC"
-VERSION = "1.23"
+VERSION = "1.24"
 IS_WINDOWS = sys.platform.startswith("win")
 BLOCKED_WORDS = ("senha", "password", "1password", "bitwarden", "keepass", "lastpass", "inprivate", "incognito",
                  "anônima", "anonima", "private browsing", "navegação privada", "internet banking", "banco do brasil",
@@ -2097,6 +2097,18 @@ ECHO_SYS_RMS = 300                    # o som do PC está "falando"
 ECHO_RATIO = 1.5                       # o microfone só vale se for bem mais alto que o som do PC (senão é eco)
 
 
+def level_bar(value: float) -> str:
+    """Nível do som em 5 tracinhos (▮ ouvindo / ▯ silêncio): mostra se o Bit está mesmo ouvindo cada fonte."""
+    steps = (150, 400, 1000, 2500, 6000)
+    n = sum(1 for x in steps if value >= x)
+    return "▮" * n + "▯" * (5 - n)
+
+
+def meeting_clock_text(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 3600:d}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
+
+
 class SplitMeeting:
     """v1.13: "eu × os outros". O microfone e o som do PC viram DOIS fluxos transcritos à parte, com quem falou. Sem fone
     de ouvido o microfone também capta o alto-falante: enquanto o som do PC fala e o microfone não está bem mais alto,
@@ -2107,11 +2119,20 @@ class SplitMeeting:
         self.rec = {"outros": MeetingRecorder([system], lambda w, q, t: on_chunk(w, q, t, "outros")),
                     "voce": MeetingRecorder([mic], lambda w, q, t: on_chunk(w, q, t, "voce"))}
         self.echo_blocks = 0
+        self.levels: Dict[str, float] = {}
+
+    def drain(self, seconds: float = 0.5) -> None:
+        """Pausada (v1.24): o áudio que chega é descartado (nada é gravado nem enviado)."""
+        n = int(MEET_RATE * seconds)
+        self.system.take(n)
+        self.mic.take(n)
+        self.levels = {self.system.name: 0.0, self.mic.name: 0.0}
 
     def tick(self, seconds: float = 0.5) -> None:
         n = int(MEET_RATE * seconds)
         sys_blk, mic_blk = self.system.take(n), self.mic.take(n)
         r_sys, r_mic = rms(sys_blk[::4]), rms(mic_blk[::4])
+        self.levels = {self.system.name: r_sys, self.mic.name: r_mic}
         if r_sys >= ECHO_SYS_RMS and r_mic < ECHO_RATIO * r_sys:
             mic_blk = _array("h", bytes(2 * n))
             self.echo_blocks += 1
@@ -2135,6 +2156,14 @@ class MeetingRecorder:
         self.pending = _array("h")
         self.seq, self.offset_s, self.skipped = 0, 0.0, 0
         self.elapsed_s = 0.0
+        self.levels: Dict[str, float] = {}
+
+    def drain(self, seconds: float = 0.5) -> None:
+        """Pausada (v1.24): o áudio que chega é descartado (nada é gravado nem enviado)."""
+        n = int(MEET_RATE * seconds)
+        for src in self.sources:
+            src.take(n)
+        self.levels = {src.name: 0.0 for src in self.sources}
 
     def tick(self, seconds: float = 0.5, block: Optional[_array] = None) -> None:
         """`block` (v1.13): o pedaço já tirado das fontes (modo "eu × os outros", com o filtro de eco)."""
@@ -2142,6 +2171,7 @@ class MeetingRecorder:
         if block is None:
             for src in self.sources:
                 part = src.take(n)
+                self.levels[src.name] = rms(part[::4])
                 block = part if block is None else mix(block, part)
         if block is None:
             return
@@ -2490,6 +2520,22 @@ class App:
         self.live_btn.pack(side="left", padx=self.px(6))
         self.meet_btn = self.button(tools, "⏺ Reunião", self.toggle_meeting)
         self.meet_btn.pack(side="left")
+        # v1.24: controles da reunião na janela principal (aparecem durante a transcrição)
+        self.meet_row = tk.Frame(f, bg=self.CARD)
+        self.meet_label = tk.Label(self.meet_row, text="", bg=self.CARD, fg=self.INK, font=("Segoe UI", 9), anchor="w",
+                                   justify="left")
+        self.meet_label.pack(side="left", fill="x", expand=True, padx=(self.px(8), 0), pady=self.px(4))
+        self.meet_ctrl: Dict[str, Any] = {}
+        for key, text, cmd in (("ver", "▤ Ver", self.show_meeting_window), ("fim", "■ Encerrar", self.stop_meeting),
+                               ("pausa", "⏸ Pausar", self.toggle_meeting_pause)):
+            b = tk.Button(self.meet_row, text=tk_safe(text), command=cmd, relief="flat", cursor="hand2",
+                          padx=self.px(7), pady=self.px(2), bg=self.RED if key == "fim" else self.HOVER,
+                          fg="#ffffff" if key == "fim" else self.INK, activebackground=self.PRI, font=("Segoe UI", 9),
+                          borderwidth=0)
+            b.pack(side="right", padx=(0, self.px(6)), pady=self.px(4))
+            self.meet_ctrl[key] = b
+        self.meet_tools = tools
+        self.refresh_meeting_controls()
         row = tk.Frame(f, bg=self.BG)
         row.pack(side="bottom", fill="x")
         self.entry = tk.Entry(row, bg=self.CARD, fg=self.INK, insertbackground=self.INK, relief="flat", font=("Segoe UI", 10))
@@ -4032,7 +4078,7 @@ class App:
         for key, cmd, tip in (("chat", lambda: self.bar_open_ask(), "Perguntar ao Bit (Ctrl+Alt+B)"),
                               ("olhar", lambda: self.look(self.bar_take_text()), "Olhar minha tela (Ctrl+Alt+R: recortar partes)"),
                               ("vivo", self.toggle_live, "Assistente ao vivo: observa e prepara (Ctrl+Alt+L)"),
-                              ("reuniao", self.toggle_meeting, "Transcrever reunião (som do PC + microfone) e fazer a ata"),
+                              ("reuniao", self.toggle_meeting, "Reunião: começar; durante a reunião, pausar, encerrar e ver a transcrição"),
                               ("preparar", lambda: self.bar_open_prepare(), "Preparar e-mail, planilha, slides, documento"),
                               ("voz", self.toggle_voice, "Orientação por voz: liga/desliga"),
                               ("sino", self.show_notices, "Avisos"),
@@ -4186,14 +4232,154 @@ class App:
                                           fg=self.INK if self.speak_var.get() else self.MUTED)
         self.bell_count.configure(text=str(len(self.unread)) if self.unread else "")
         if "reuniao" in self.bar_buttons:
-            self.bar_buttons["reuniao"].configure(fg=self.RED if self.meeting is not None else self.INK)
+            m = self.meeting
+            self.bar_buttons["reuniao"].configure(fg=self.INK if m is None else (self.PRI if m.get("paused") else self.RED))
 
     # ------------------------------------------------------------ reunião (v1.8)
     def toggle_meeting(self) -> None:
-        if self.meeting is not None:
-            self.stop_meeting()
-        else:
+        """Sem reunião: começa (pergunta o nome e o que ouvir). Com reunião: mostra os controles e o status (v1.24: um
+        clique não encerra mais sem querer)."""
+        if self.meeting is None:
             self.ask_meeting()
+        elif self.bar is not None:
+            self.meeting_popup()
+        else:
+            self.show_meeting_window()
+
+    # ---- v1.24: pausa, status e controles
+    def meeting_active_s(self, m: Dict[str, Any]) -> float:
+        now = time.time()
+        paused_now = (now - m["paused_at"]) if m.get("paused") and m.get("paused_at") else 0.0
+        return now - m["t0"] - m.get("paused_total", 0.0) - paused_now
+
+    def meeting_state(self, m: Optional[Dict[str, Any]] = None) -> str:
+        m = m or self.meeting
+        if m is None:
+            return ""
+        if m["stop"].is_set():
+            return "encerrando"
+        return "pausada" if m.get("paused") else "gravando"
+
+    def meeting_summary(self, m: Optional[Dict[str, Any]] = None, levels: bool = True) -> str:
+        """Uma linha com o estado da reunião: tempo, trechos, fila e o nível de cada fonte."""
+        m = m or self.meeting
+        if m is None:
+            return ""
+        state = self.meeting_state(m)
+        head = {"gravando": "● Gravando", "pausada": "⏸ Pausada", "encerrando": "■ Encerrando"}[state]
+        parts = [f"{head} {meeting_clock_text(self.meeting_active_s(m))}", f"{m['sent']} trecho(s) transcrito(s)"]
+        waiting = m["queue"].qsize()
+        if waiting:
+            parts.append(f"{waiting} na fila")
+        if m.get("lost"):
+            parts.append(f"{m['lost']} perdido(s)")
+        text = " · ".join(parts)
+        if levels and state == "gravando":
+            lv = dict(m.get("levels") or {})
+            if lv:
+                text += "\n" + "   ".join(f"{name}: {level_bar(v)}" for name, v in lv.items())
+        return text
+
+    def toggle_meeting_pause(self) -> None:
+        m = self.meeting
+        if m is None or m["stop"].is_set():
+            return
+        if m.get("paused"):
+            m["paused_total"] = m.get("paused_total", 0.0) + (time.time() - (m.get("paused_at") or time.time()))
+            m["paused"], m["paused_at"] = False, None
+            self.meeting_status(m, "▶ Gravando de novo.")
+            self.add_message(f"▶ Reunião \"{m['title']}\" retomada.", "aviso")
+        else:
+            m["paused"], m["paused_at"] = True, time.time()
+            m["flush_req"] = True                                   # o que foi dito até agora já vai para a transcrição
+            self.meeting_status(m, "⏸ Pausada: nada é gravado até você continuar.")
+            self.add_message(f"⏸ Reunião \"{m['title']}\" pausada: nada é gravado até você continuar.", "aviso")
+        self.refresh_meeting_controls()
+
+    def show_meeting_window(self) -> None:
+        m = self.meeting or getattr(self, "last_meeting", None)
+        win = (m or {}).get("window")
+        if not alive(win):
+            self.notice("A janela da transcrição já foi fechada.")
+            return
+        win.deiconify()
+        win.lift()
+        win.attributes("-topmost", True)
+        self.root.after(300, lambda: alive(win) and win.attributes("-topmost", False))
+
+    def meeting_popup(self) -> None:
+        """Barra compacta: um balão com o status e os botões Pausar/Continuar, Encerrar e Ver transcrição."""
+        m = self.meeting
+        if m is None or self.bar is None:
+            return
+        if self.bubble is not None:
+            self.bubble.destroy()
+        tk = self.tk
+        self.bubble, inner = self.popup(self.CARD, border=self.RED if not m.get("paused") else self.PRI)
+        bubble = self.bubble
+        tk.Label(inner, text=tk_safe(f"Reunião: {m['title']}"), bg=self.CARD, fg=self.INK, font=("Segoe UI", 10, "bold"),
+                 anchor="w").pack(anchor="w", padx=self.px(12), pady=(self.px(8), 0))
+        info = tk.Label(inner, text=tk_safe(self.meeting_summary(m)), bg=self.CARD, fg=self.MUTED, justify="left",
+                        font=("Segoe UI", 9), anchor="w")
+        info.pack(anchor="w", padx=self.px(12), pady=(self.px(2), 0))
+        row = tk.Frame(inner, bg=self.CARD)
+        row.pack(anchor="w", padx=self.px(12), pady=self.px(8))
+
+        def act(cmd: Callable[[], None]) -> None:
+            self.close_bubble(bubble)
+            cmd()
+        for text, cmd, color in (("▶ Continuar" if m.get("paused") else "⏸ Pausar", self.toggle_meeting_pause, self.HOVER),
+                                 ("■ Encerrar e fazer a ata", self.stop_meeting, self.RED),
+                                 ("▤ Ver transcrição", self.show_meeting_window, self.HOVER)):
+            tk.Button(row, text=tk_safe(text), command=lambda c=cmd: act(c), relief="flat", cursor="hand2", bg=color,
+                      fg="#ffffff" if color == self.RED else self.INK, font=("Segoe UI", 9), borderwidth=0,
+                      padx=self.px(8), pady=self.px(2)).pack(side="left", padx=(0, self.px(6)))
+
+        def tick() -> None:
+            if alive(info) and self.meeting is m:
+                info.configure(text=tk_safe(self.meeting_summary(m)))
+                bubble.after(1000, tick)
+        bubble.after(1000, tick)
+        foot = tk.Frame(inner, bg=self.CARD)
+        foot.pack(fill="x", padx=self.px(12), pady=(0, self.px(6)))
+        close = tk.Label(foot, text="✕", bg=self.CARD, fg=self.MUTED, font=("Segoe UI", 10), cursor="hand2")
+        close.pack(side="right")
+        close.bind("<Button-1>", lambda e=None, b=bubble: self.close_bubble(b))
+        self.position_bubble()
+        bubble._bit_timer = self.root.after(30000, self.close_bubble, bubble)
+
+    def refresh_meeting_controls(self) -> None:
+        """Atualiza a linha da reunião na janela principal, os botões da janela da transcrição e o ícone da barra."""
+        m = self.meeting
+        row = getattr(self, "meet_row", None)
+        if row is not None and alive(row):
+            if m is None:
+                if row.winfo_manager():
+                    row.pack_forget()
+                if alive(self.meet_btn):
+                    self.meet_btn.configure(text=tk_safe("⏺ Reunião"))
+            else:
+                if not row.winfo_manager():
+                    row.pack(side="bottom", fill="x", pady=(self.px(6), 0), after=self.meet_tools)
+                self.meet_label.configure(text=tk_safe(f"{m['title']} — " + self.meeting_summary(m)))
+                self.meet_ctrl["pausa"].configure(text=tk_safe("▶ Continuar" if m.get("paused") else "⏸ Pausar"))
+                if alive(self.meet_btn):
+                    self.meet_btn.configure(text=tk_safe("▤ Reunião em andamento"))
+        if m is not None and alive(m.get("pause_btn")):
+            m["pause_btn"].configure(text=tk_safe("▶ Continuar" if m.get("paused") else "⏸ Pausar"))
+        if m is not None and alive(m.get("clock")):
+            state = self.meeting_state(m)
+            m["clock"].configure(text=tk_safe(self.meeting_summary(m, levels=False).split(" · ")[0]),
+                                 fg=self.RED if state == "gravando" else self.MUTED)
+        if m is not None and alive(m.get("info")):
+            m["info"].configure(text=tk_safe(self.meeting_summary(m).split(" · ", 1)[-1]))
+        if self.bar is not None and "reuniao" in getattr(self, "bar_buttons", {}):
+            color = self.INK if m is None else (self.PRI if m.get("paused") else self.RED)
+            self.bar_buttons["reuniao"].configure(fg=color)
+            if m is not None and self.live is None:
+                self.set_bar_text(self.meeting_summary(m, levels=False).split(" · ")[0] + f" · {m['title'][:24]}")
+            elif m is None and self.bar_text.startswith(("● Gravando", "⏸ Pausada", "■ Encerrando")):
+                self.set_bar_text("")
 
     def ask_meeting(self) -> None:
         """Antes de começar: nome, o que ouvir e o aviso aos participantes."""
@@ -4266,7 +4452,8 @@ class App:
             srcs, close, notes, res = out
             m: Dict[str, Any] = {"id": int(res["id"]), "title": str(res.get("title") or title or "Reunião"), "close": close,
                                  "queue": queue.Queue(), "stop": threading.Event(), "t0": time.time(), "sent": 0,
-                                 "lost": 0, "lines": [], "notes": notes, "sources": [s.name for s in srcs]}
+                                 "lost": 0, "lines": [], "notes": notes, "sources": [s.name for s in srcs],
+                                 "paused": False, "paused_at": None, "paused_total": 0.0, "levels": {}}
             want_split = (self.cfg.get("reuniao_separar", True) if split is None else split)
             by_name = {s.name: s for s in srcs}
             if want_split and "som do PC" in by_name and "microfone" in by_name:   # v1.13: "Você" × "Participantes"
@@ -4280,8 +4467,10 @@ class App:
             threading.Thread(target=self.meeting_ticker, args=(m,), daemon=True, name="BitReuniaoAudio").start()
             threading.Thread(target=self.meeting_uploader, args=(m,), daemon=True, name="BitReuniaoEnvio").start()
             self.add_message(f"⏺ Transcrevendo \"{m['title']}\" ({' + '.join(m['sources'])})."
-                             + (" " + " ".join(notes) if notes else ""), "bit")
+                             + (" " + " ".join(notes) if notes else "") + " Pausar, encerrar e ver a transcrição: nos "
+                             "botões da reunião aqui embaixo (ou no ícone da reunião na barra compacta).", "bit")
             self.update_bar()
+            self.refresh_meeting_controls()
         self.run_bg(work, done, lambda msg: self.error(f"Não consegui começar a transcrição: {msg}"))
 
     def meeting_ticker(self, m: Dict[str, Any]) -> None:
@@ -4290,7 +4479,13 @@ class App:
             nxt += step
             m["stop"].wait(max(0.0, nxt - time.monotonic()))
             try:
-                m["recorder"].tick(step)
+                if m.get("paused"):
+                    if m.pop("flush_req", False):
+                        m["recorder"].flush()                        # o que já foi dito segue para a transcrição
+                    m["recorder"].drain(step)
+                else:
+                    m["recorder"].tick(step)
+                m["levels"] = dict(getattr(m["recorder"], "levels", {}) or {})
             except Exception as err:
                 m["notes"].append(f"áudio: {type(err).__name__}")
         try:
@@ -4345,13 +4540,18 @@ class App:
         m = self.meeting
         if m is None:
             return
+        if m.get("paused"):                                          # o tempo pausado não conta
+            m["paused_total"] = m.get("paused_total", 0.0) + (time.time() - (m.get("paused_at") or time.time()))
+            m["paused"] = False
         m["stop"].set()
         self.meeting = None
         self.meeting_status(m, "Encerrando: enviando o último trecho…")
         if alive(m.get("stop_btn")):
             m["stop_btn"].configure(state="disabled")
         self.add_message(f"■ Reunião \"{m['title']}\" encerrada. Faço a ata e aviso aqui.", "bit")
+        self.last_meeting = m
         self.update_bar()
+        self.refresh_meeting_controls()
 
     def open_meeting_window(self, m: Dict[str, Any]) -> None:
         tk = self.tk
@@ -4365,14 +4565,18 @@ class App:
         win.protocol("WM_DELETE_WINDOW", win.withdraw)                 # fechar a janela não para a transcrição
         head = tk.Frame(win, bg=self.BG)
         head.pack(fill="x", padx=self.px(10), pady=(self.px(8), 0))
-        m["clock"] = self.label(head, "● Transcrevendo 00:00", 10, self.RED, bold=True)
+        m["clock"] = self.label(head, "● Gravando 00:00", 10, self.RED, bold=True)
         m["clock"].pack(side="left")
+        m["info"] = self.label(win, "", 8, self.MUTED, wraplength=w - self.px(30))
+        m["info"].pack(anchor="w", padx=self.px(10))
         m["status"] = self.label(win, "Os trechos aparecem aqui a cada ~25 segundos.", 8, self.MUTED,
                                  wraplength=w - self.px(30))
         buttons = tk.Frame(win, bg=self.BG)
         buttons.pack(side="bottom", fill="x", padx=self.px(10), pady=self.px(8))
-        m["stop_btn"] = self.button(buttons, "■ Parar e fazer a ata", self.stop_meeting, primary=True)
+        m["stop_btn"] = self.button(buttons, "■ Encerrar e fazer a ata", self.stop_meeting, primary=True)
         m["stop_btn"].pack(side="left")
+        m["pause_btn"] = self.button(buttons, "⏸ Pausar", self.toggle_meeting_pause)
+        m["pause_btn"].pack(side="left", padx=self.px(6))
         self.button(buttons, "Esconder", win.withdraw).pack(side="right")
         m["status"].pack(side="bottom", anchor="w", padx=self.px(10))
         text = tk.Text(win, bg=self.CARD, fg=self.INK, wrap="word", relief="flat", font=("Segoe UI", 10), width=1, height=1,
@@ -4383,11 +4587,9 @@ class App:
         self.root.after(1000, self.meeting_clock, m)
 
     def meeting_clock(self, m: Dict[str, Any]) -> None:
-        if not alive(m.get("clock")) or m["stop"].is_set():
+        if m["stop"].is_set():
             return
-        s = int(time.time() - m["t0"])
-        m["clock"].configure(text=tk_safe(f"● Transcrevendo {s // 3600:d}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600
-                                          else f"● Transcrevendo {s // 60:02d}:{s % 60:02d}"))
+        self.refresh_meeting_controls()
         self.root.after(1000, self.meeting_clock, m)
 
     def meeting_line(self, m: Dict[str, Any], line: str) -> None:
@@ -4893,7 +5095,24 @@ def autotest(out_path: str) -> int:
             else:
                 fits(m["window"], "reunião")
                 shot("reuniao")
+                app.toggle_meeting_pause()                         # v1.24: pausa, status e controles
+                paused = bool(m.get("paused")) and "Pausada" in app.meeting_summary(m)
+                row_ok = bool(app.meet_row.winfo_manager()) and "Continuar" in str(app.meet_ctrl["pausa"].cget("text"))
+                app.toggle_meeting_pause()
+                resumed = not m.get("paused") and "Gravando" in app.meeting_summary(m)
+                m["window"].withdraw()                             # "Esconder"...
+                app.show_meeting_window()                          # ...e "▤ Ver" traz de volta
+                app.root.update()
+                shown = m["window"].state() != "withdrawn"
+                app.toggle_meeting()                               # com reunião: NÃO encerra (só mostra)
+                still = app.meeting is m
+                result["reuniao_controles"] = [paused, row_ok, resumed, shown, still]
+                if not all(result["reuniao_controles"]):
+                    problems.append(f"reunião: controles (pausa, linha, continuar, ver, toggle) {result['reuniao_controles']}")
+                shot("reuniao_controles")
                 app.stop_meeting()
+                if app.meet_row.winfo_manager():
+                    problems.append("reunião: a linha de controles ficou depois de encerrar")
             app.root.after(2500, step_meet3)
 
         def step_meet3() -> None:

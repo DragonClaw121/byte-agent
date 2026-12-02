@@ -373,3 +373,32 @@ def test_greeting_follows_the_hour_and_the_day():
     assert bit_pc.greeting("Ana", dt.datetime(2026, 12, 1, 20, 0)).startswith("Boa noite, Ana! Fim de expediente")
     assert "sábado" in bit_pc.greeting("Ana", dt.datetime(2026, 12, 5, 11, 0))
     assert "madrugada" in bit_pc.greeting("Ana", dt.datetime(2026, 12, 1, 2, 0))
+
+
+def test_meeting_pause_drains_audio_and_levels_show_what_is_heard():
+    """v1.24: pausada, a reunião descarta o áudio (nada vira trecho); o nível de cada fonte aparece no status."""
+    import math
+    from array import array
+    old = bit_pc.MEET_CHUNK_S
+    bit_pc.MEET_CHUNK_S = 1.0
+    chunks = []
+    try:
+        src = bit_pc.AudioSource("som do PC", 1, 16000)
+        rec = bit_pc.MeetingRecorder([src], lambda wav, seq, t: chunks.append(t))
+        tone = array("h", [int(6000 * math.sin(2 * math.pi * 300 * i / 16000)) for i in range(8000)])
+        for _ in range(2):
+            src.feed(tone.tobytes())
+            rec.tick(0.5)
+        assert len(chunks) == 1 and "▮▮▮" in bit_pc.level_bar(rec.levels["som do PC"])
+        for _ in range(6):                                        # pausada: o som chega, mas é descartado
+            src.feed(tone.tobytes())
+            rec.drain(0.5)
+        assert len(chunks) == 1 and rec.levels == {"som do PC": 0.0} and len(src.take(8000)) == 8000
+        assert bit_pc.level_bar(0) == "▯▯▯▯▯" and bit_pc.level_bar(99999) == "▮▮▮▮▮"
+        mic = bit_pc.AudioSource("microfone", 1, 16000)
+        split = bit_pc.SplitMeeting(src, mic, lambda *a: None)
+        split.drain(0.5)
+        assert split.levels == {"som do PC": 0.0, "microfone": 0.0}
+    finally:
+        bit_pc.MEET_CHUNK_S = old
+    assert bit_pc.meeting_clock_text(65) == "01:05" and bit_pc.meeting_clock_text(3725) == "1:02:05"

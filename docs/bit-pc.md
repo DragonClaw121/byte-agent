@@ -218,11 +218,26 @@ Botão **⏺ Reunião** na janela, ou o ícone de microfone na barra compacta:
    - **seu microfone**: a sua voz;
    - os dois juntos (o padrão).
 2. **Avise os participantes** de que a reunião será transcrita.
-3. Uma janela mostra a transcrição chegando a cada ~25 segundos, com o tempo decorrido. Ela pode ser escondida sem
-   parar nada e não aparece nas fotos da tela do Bit.
-4. **■ Parar e fazer a ata** (ou o mesmo botão de novo): o Bit faz a ata com resumo, decisões, tarefas (o quê, quem e
-   prazo), pontos em aberto e próximos passos. Ela abre numa janela e o .docx fica em Documentos\Bit. As tarefas
-   chegam como um cartão "Criar N tarefas?" e nada é criado sem a sua aprovação.
+3. Uma janela mostra a transcrição chegando a cada ~25 segundos. Ela pode ser escondida sem parar nada e não aparece
+   nas fotos da tela do Bit.
+4. **Controles durante a reunião (v1.24):**
+   - **Na janela principal:** aparece uma linha da reunião acima dos botões, com o status e três controles:
+     - **⏸ Pausar / ▶ Continuar**: pausada, nada é gravado nem enviado, e o tempo pausado não conta;
+     - **■ Encerrar**;
+     - **▤ Ver**: traz de volta a janela da transcrição escondida.
+   - **Na barra compacta:** o ícone da reunião fica vermelho gravando e colorido pausado. Clicar nele abre um balão com o
+     status e os mesmos botões. A barra também mostra o tempo.
+   - **Na janela da transcrição:** **■ Encerrar e fazer a ata** e **⏸ Pausar**.
+   - **O status mostra:**
+     - o estado (gravando, pausada ou encerrando) e o tempo gravado;
+     - os trechos já transcritos, os que estão na fila e os perdidos;
+     - o nível do som de cada fonte (som do PC ▮▮▮▯▯, microfone ▮▯▯▯▯), para ver se o Bit está mesmo ouvindo.
+   - **Um clique não encerra mais:** com a reunião em andamento, o botão ⏺ Reunião e o ícone da barra só mostram os
+     controles. Para encerrar, use **■ Encerrar**.
+5. **■ Encerrar:** o Bit faz a ata com resumo, decisões, tarefas (o quê, quem e prazo), pontos em aberto e próximos
+   passos.
+   - A ata abre numa janela e o .docx fica em Documentos\Bit.
+   - As tarefas chegam como um cartão "Criar N tarefas?", e nada é criado sem a sua aprovação.
 
 Detalhes:
 - **Quem falou (v1.14):** com "Separar quem fala" ligado (o padrão), o microfone e o som do PC são transcritos à parte e

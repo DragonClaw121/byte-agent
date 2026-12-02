@@ -196,5 +196,13 @@
    "Ao abrir, o Bit cumprimenta de acordo com a hora e o dia e mostra o /status",
    "/status mais limpo na nuvem (sem as linhas de GPU/Ollama vazias)"
   ]
+ },
+ {
+  "versao": "13.80",
+  "itens": [
+   "Bit no PC 1.24: reunião com ⏸ Pausar / ▶ Continuar, ■ Encerrar e ▤ Ver transcrição na janela principal e na barra compacta",
+   "Status da reunião ao vivo: tempo gravado, trechos transcritos, fila e o nível do som de cada fonte",
+   "Com a reunião em andamento, um clique em \"Reunião\" não encerra mais: mostra os controles"
+  ]
  }
 ]
